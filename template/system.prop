@@ -1,0 +1,17 @@
+# ==============================================================================
+# HyperOS FCM Notification Fix - System Properties & Optimizations
+# ==============================================================================
+
+# Prevent background broadcast freezes on FCM push
+persist.sys.miui.bg.fcm=1
+persist.sys.greezer.fcm.wake=1
+
+# Optimize GCM/FCM Heartbeat network intervals (120s)
+persist.sys.gcm_heartbeat_ms=120000
+
+# Exempt GMS and push listeners from aggressive freeze
+persist.sys.spc.gms.exempt=1
+persist.sys.notification.wake=1
+
+# Enable lockscreen notification wake & animation
+persist.sys.miui.notification_wake=1

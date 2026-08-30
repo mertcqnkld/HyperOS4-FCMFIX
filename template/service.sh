@@ -26,6 +26,7 @@ settings put system wake_up_for_notification 1 2>/dev/null
 settings put secure lock_screen_wake_up_for_notification 1 2>/dev/null
 settings put system wakeup_for_keyguard_notification 1 2>/dev/null
 settings put secure full_screen_aod_notification 1 2>/dev/null
+settings put secure notification_bubbles 1 2>/dev/null
 
 # Show all notifications and their full contents on lock screen (No hidden content):
 settings put secure lock_screen_show_notifications 1 2>/dev/null
@@ -34,35 +35,64 @@ settings put system pref_key_enable_notification_body 1 2>/dev/null
 settings put secure lock_screen_show_only_unseen_notifications 0 2>/dev/null
 
 # ==============================================================================
-# 2. Google Play Services (GMS) Surgical Exemption
+# 2. GMS & GSF Network Heartbeat & Keepalive Optimization
 # ==============================================================================
-# Dynamically resolve Google Play Services UID
-GMS_UID=$(pm list packages -U com.google.android.gms 2>/dev/null | grep -o 'uid:[0-9]*' | cut -d: -f2 | head -n1)
+# Prevent carrier / Wi-Fi NAT router timeout disconnects on FCM push connections
+settings put global gservices:gcm_heartbeat_interval_ms 120000 2>/dev/null
+settings put global gcm_heartbeat_interval_ms 120000 2>/dev/null
+settings put global gservices:gcm_heartbeat_interval_wifi_ms 180000 2>/dev/null
+settings put global gservices:gcm_heartbeat_interval_cell_ms 120000 2>/dev/null
+settings put global gservices:checkin_interval 86400000 2>/dev/null
 
-if [ -n "$GMS_UID" ]; then
-  cmd greezer thuid "$GMS_UID" 86400000 2>/dev/null
-  cmd greezer unmonitor "$GMS_UID" 2>/dev/null
-  cmd deviceidle whitelist +com.google.android.gms 2>/dev/null
-  cmd deviceidle sys-whitelist +com.google.android.gms 2>/dev/null
-  cmd appops set com.google.android.gms RUN_IN_BACKGROUND allow 2>/dev/null
-  cmd appops set com.google.android.gms RUN_ANY_IN_BACKGROUND allow 2>/dev/null
-  cmd appops set com.google.android.gms 10008 allow 2>/dev/null
-  cmd appops set com.google.android.gms WAKE_LOCK allow 2>/dev/null
+# ==============================================================================
+# 3. Google Play Services (GMS), GSF & Store Surgical Exemptions
+# ==============================================================================
+GOOGLE_PACKAGES="com.google.android.gms com.google.android.gsf com.android.vending"
 
-  # Unfreeze GMS cgroup freezer nodes across cgroup v1 and v2 hierarchies
-  for fz in "/sys/fs/cgroup/apps/uid_${GMS_UID}/cgroup.freeze" \
-            "/sys/fs/cgroup/uid_${GMS_UID}/cgroup.freeze" \
-            "/sys/fs/cgroup/apps/uid_${GMS_UID}"/*/cgroup.freeze \
-            "/sys/fs/cgroup/uid_${GMS_UID}"/*/cgroup.freeze \
-            "/dev/freezer/apps/uid_${GMS_UID}/freezer.state"; do
-    if [ -f "$fz" ]; then
-      case "$fz" in
-        *freezer.state) echo "THAWED" > "$fz" 2>/dev/null ;;
-        *)              echo 0 > "$fz" 2>/dev/null ;;
-      esac
+exempt_google_services() {
+  for pkg in $GOOGLE_PACKAGES; do
+    PKG_UID=$(pm list packages -U "$pkg" 2>/dev/null | grep -o 'uid:[0-9]*' | cut -d: -f2 | head -n1)
+    
+    # Whitelist in doze & background battery savers
+    cmd deviceidle whitelist +"$pkg" 2>/dev/null
+    cmd deviceidle sys-whitelist +"$pkg" 2>/dev/null
+    
+    # AppOps permissions (Background running, Wakelock, Autostart)
+    cmd appops set "$pkg" RUN_IN_BACKGROUND allow 2>/dev/null
+    cmd appops set "$pkg" RUN_ANY_IN_BACKGROUND allow 2>/dev/null
+    cmd appops set "$pkg" START_FOREGROUND allow 2>/dev/null
+    cmd appops set "$pkg" WAKE_LOCK allow 2>/dev/null
+    cmd appops set "$pkg" AUTO_START allow 2>/dev/null
+    cmd appops set "$pkg" 10008 allow 2>/dev/null # MIUI Autostart
+    cmd appops set "$pkg" 10021 allow 2>/dev/null # MIUI Background Start
+    
+    # HyperOS PowerKeeper exception
+    dumpsys powerkeeper whitelist add "$pkg" 2>/dev/null || true
+    
+    if [ -n "$PKG_UID" ]; then
+      # Greezer & MIGT Thaw
+      cmd greezer thuid "$PKG_UID" 86400000 2>/dev/null
+      cmd greezer unmonitor "$PKG_UID" 2>/dev/null
+      cmd migt unmonitor "$PKG_UID" 2>/dev/null
+      
+      # Unfreeze cgroups across v1 & v2 hierarchies
+      for fz in "/sys/fs/cgroup/apps/uid_${PKG_UID}/cgroup.freeze" \
+                "/sys/fs/cgroup/uid_${PKG_UID}/cgroup.freeze" \
+                "/sys/fs/cgroup/apps/uid_${PKG_UID}"/*/cgroup.freeze \
+                "/sys/fs/cgroup/uid_${PKG_UID}"/*/cgroup.freeze \
+                "/dev/freezer/apps/uid_${PKG_UID}/freezer.state"; do
+        if [ -f "$fz" ]; then
+          case "$fz" in
+            *freezer.state) echo "THAWED" > "$fz" 2>/dev/null ;;
+            *)              echo 0 > "$fz" 2>/dev/null ;;
+          esac
+        fi
+      done
     fi
   done
-fi
+}
+
+exempt_google_services
 
 # ==============================================================================
 # 3. Auto-Grant Lockscreen Visibility to New App Notification Channels
@@ -138,5 +168,15 @@ chcon u:object_r:system_data_file:s0 "$CONF_FILE" 2>/dev/null
 # Run sync asynchronously on boot completion
 sync_notification_channels &
 
+# ==============================================================================
+# 5. Periodic Background Watchdog (Keepalive & Channel Sync)
+# ==============================================================================
+watchdog_loop() {
+  while true; do
+    sleep 1800
+    exempt_google_services
+    sync_notification_channels
+  done
+}
 
-
+watchdog_loop &
