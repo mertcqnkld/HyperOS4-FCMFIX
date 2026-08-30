@@ -1,0 +1,121 @@
+name: HyperOS FCM Automated Patcher
+
+on:
+  workflow_dispatch:
+    inputs:
+      services_url:
+        description: 'Direct or Google Drive URL for services.jar'
+        required: false
+        default: ''
+        type: string
+      miui_services_url:
+        description: 'Direct or Google Drive URL for miui-services.jar'
+        required: false
+        default: ''
+        type: string
+      sdk:
+        description: 'Target Android SDK API Level'
+        required: true
+        default: '36'
+        type: choice
+        options:
+          - '36'
+          - '35'
+          - '34'
+          - '33'
+      os:
+        description: 'Target OS'
+        required: true
+        default: 'hyperos'
+        type: choice
+        options:
+          - 'hyperos'
+          - 'miui14'
+      region:
+        description: 'ROM Region'
+        required: true
+        default: 'cn'
+        type: choice
+        options:
+          - 'cn'
+          - 'global'
+      module_version:
+        description: 'Module Version Name'
+        required: true
+        default: 'v1.2'
+        type: string
+      create_release:
+        description: 'Publish as GitHub Release'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    name: Patch Framework & Build Magisk Module
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Run Bytecode Patcher & Package Module
+        run: |
+          chmod +x scripts/patch.sh tools/patcher
+          python3 scripts/patch.py \
+            --services "${{ inputs.services_url }}" \
+            --miui-services "${{ inputs.miui_services_url }}" \
+            --sdk "${{ inputs.sdk }}" \
+            --os "${{ inputs.os }}" \
+            --region "${{ inputs.region }}" \
+            --module-version "${{ inputs.module_version }}" \
+            --out-dir output
+
+      - name: Upload Patched Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperOS-FCM-Fix-${{ inputs.module_version }}-${{ inputs.os }}-${{ inputs.region }}-SDK${{ inputs.sdk }}
+          path: output/*
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: ${{ inputs.create_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.module_version }}-sdk${{ inputs.sdk }}-${{ github.run_number }}
+          name: HyperOS FCM Fix ${{ inputs.module_version }} (SDK ${{ inputs.sdk }} / ${{ inputs.region }})
+          body: |
+            ## HyperOS FCM Push Notification Fix (Patched Release)
+            
+            - **Target OS:** `${{ inputs.os }}`
+            - **Region:** `${{ inputs.region }}`
+            - **Android SDK:** `${{ inputs.sdk }}`
+            - **Module Version:** `${{ inputs.module_version }}`
+            
+            ### Included Assets:
+            1. `HyperOS-FCM-Fix-Patched-${{ inputs.module_version }}.zip`: Pre-patched flashable module for Magisk / KernelSU / APatch.
+            2. `patched-framework-jars.zip`: Raw patched `services.jar` and `miui-services.jar`.
+            
+            ### Installation:
+            1. Download `HyperOS-FCM-Fix-Patched-${{ inputs.module_version }}.zip`.
+            2. Flash in **Magisk Manager**, **KernelSU**, or **APatch**.
+            3. Reboot device.
+          files: |
+            output/HyperOS-FCM-Fix-Patched-*.zip
+            output/patched-framework-jars.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

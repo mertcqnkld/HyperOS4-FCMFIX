@@ -1,0 +1,14 @@
+# Temporary files and outputs
+staging/
+output/
+dex-tools-dir/
+smali_out/
+extracted/
+*.zip
+*.log
+__pycache__/
+*.pyc
+
+# Keep input & output folder markers
+!input/.gitkeep
+!output/.gitkeep
