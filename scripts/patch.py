@@ -21,8 +21,46 @@ def calculate_sha256(filepath):
     return h.hexdigest()
 
 def download_file(url, output_path):
-    print(f'[*] Downloading from: {url}')
-    gd_match = re.search(r'drive\.google\.com/(?:file/d/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)', url)
+    print(f'[*] Processing URL: {url}')
+    target_url = url.strip()
+
+    # 1. Pixeldrain resolver
+    pd_match = re.search(r'pixeldrain\.com/u/([a-zA-Z0-9_-]+)', target_url)
+    if pd_match:
+        file_id = pd_match.group(1)
+        target_url = f'https://pixeldrain.com/api/file/{file_id}'
+        print(f'    -> Converted Pixeldrain URL to direct API: {target_url}')
+
+    # 2. GitHub Blob resolver
+    gh_match = re.search(r'github\.com/([^/]+)/([^/]+)/blob/(.+)', target_url)
+    if gh_match:
+        user, repo, branch_path = gh_match.group(1), gh_match.group(2), gh_match.group(3)
+        target_url = f'https://raw.githubusercontent.com/{user}/{repo}/{branch_path}'
+        print(f'    -> Converted GitHub blob URL to raw: {target_url}')
+
+    # 3. Dropbox resolver
+    if 'dropbox.com' in target_url:
+        if 'dl=0' in target_url:
+            target_url = target_url.replace('dl=0', 'dl=1')
+        elif '?dl=1' not in target_url and '&dl=1' not in target_url:
+            target_url += '?dl=1' if '?' not in target_url else '&dl=1'
+        print(f'    -> Converted Dropbox URL to direct download: {target_url}')
+
+    # 4. MediaFire resolver
+    if 'mediafire.com/file/' in target_url:
+        try:
+            mf_req = urllib.request.Request(target_url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(mf_req) as mf_resp:
+                mf_html = mf_resp.read().decode('utf-8', errors='ignore')
+                mf_link = re.search(r'href="(https?://download\d+\.mediafire\.com/[^"]+)"', mf_html)
+                if mf_link:
+                    target_url = mf_link.group(1)
+                    print(f'    -> Extracted MediaFire direct link: {target_url}')
+        except Exception as e:
+            print(f'    -> MediaFire direct link parse notice: {e}')
+
+    # 5. Google Drive resolver
+    gd_match = re.search(r'drive\.google\.com/(?:file/d/|open\?id=|uc\?id=)([a-zA-Z0-9_-]+)', target_url)
     if gd_match:
         file_id = gd_match.group(1)
         direct_url = f'https://drive.google.com/uc?export=download&id={file_id}'
@@ -38,18 +76,21 @@ def download_file(url, output_path):
                             with open(output_path, 'wb') as out_f:
                                 out_f.write(resp2.read())
                         print(f'[+] Downloaded Google Drive file to: {output_path}')
+                        verify_downloaded_jar(output_path)
                         return
                 with open(output_path, 'wb') as out_f:
                     out_f.write(content)
             print(f'[+] Downloaded Google Drive file to: {output_path}')
+            verify_downloaded_jar(output_path)
             return
         except Exception as e:
             print(f'[!] Google Drive download notice: {e}')
 
+    # 6. Standard direct stream download with chunking & progress
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(target_url, headers=headers)
     with urllib.request.urlopen(req) as response, open(output_path, 'wb') as out_file:
         total_size = response.getheader('Content-Length')
         if total_size:
@@ -67,6 +108,21 @@ def download_file(url, output_path):
                 sys.stdout.write(f'\r    -> [{percent:5.1f}%] {downloaded // (1024*1024):3d}MB / {total_size // (1024*1024):3d}MB')
                 sys.stdout.flush()
     print(f'\n[+] Download finished: {output_path} ({os.path.getsize(output_path)} bytes)')
+    verify_downloaded_jar(output_path)
+
+def verify_downloaded_jar(filepath):
+    sz = os.path.getsize(filepath)
+    if sz < 100000:
+        with open(filepath, 'rb') as f:
+            head = f.read(1024)
+        if b'<html' in head.lower() or b'<!doctype' in head.lower():
+            sys.exit(f'[!] ERROR: The downloaded file at {filepath} is an HTML page ({sz} bytes), not a binary JAR file. Please ensure you provide a direct download link or file URL.')
+        sys.exit(f'[!] ERROR: Downloaded file {filepath} is too small ({sz} bytes). Expected an Android framework JAR (> 1MB).')
+    
+    with open(filepath, 'rb') as f:
+        magic = f.read(4)
+    if magic != b'PK\x03\x04' and magic != b'dex\n':
+        print(f'[!] Warning: File {filepath} does not have standard ZIP magic header (magic: {magic}).')
 
 def resolve_target_file(arg_val, default_name, input_dir, staging_dir):
     if not arg_val:
