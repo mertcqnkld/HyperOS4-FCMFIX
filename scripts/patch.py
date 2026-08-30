@@ -88,27 +88,72 @@ def download_file(url, output_path):
 
     # 6. Standard direct stream download with chunking & progress
     headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': '*/*'
     }
+    
+    # Optional Pixeldrain API Key
+    pdk = os.environ.get('PIXELDRAIN_API_KEY', '')
+    if 'pixeldrain.com' in target_url and pdk:
+        import base64
+        auth = base64.b64encode(f':{pdk}'.encode('utf-8')).decode('utf-8')
+        headers['Authorization'] = f'Basic {auth}'
+
     req = urllib.request.Request(target_url, headers=headers)
-    with urllib.request.urlopen(req) as response, open(output_path, 'wb') as out_file:
-        total_size = response.getheader('Content-Length')
-        if total_size:
-            total_size = int(total_size)
-        downloaded = 0
-        block_size = 65536
-        while True:
-            buffer = response.read(block_size)
-            if not buffer:
-                break
-            downloaded += len(buffer)
-            out_file.write(buffer)
+    try:
+        with urllib.request.urlopen(req) as response, open(output_path, 'wb') as out_file:
+            total_size = response.getheader('Content-Length')
             if total_size:
-                percent = downloaded * 100 / total_size
-                sys.stdout.write(f'\r    -> [{percent:5.1f}%] {downloaded // (1024*1024):3d}MB / {total_size // (1024*1024):3d}MB')
-                sys.stdout.flush()
-    print(f'\n[+] Download finished: {output_path} ({os.path.getsize(output_path)} bytes)')
-    verify_downloaded_jar(output_path)
+                total_size = int(total_size)
+            downloaded = 0
+            block_size = 65536
+            while True:
+                buffer = response.read(block_size)
+                if not buffer:
+                    break
+                downloaded += len(buffer)
+                out_file.write(buffer)
+                if total_size:
+                    percent = downloaded * 100 / total_size
+                    sys.stdout.write(f'\r    -> [{percent:5.1f}%] {downloaded // (1024*1024):3d}MB / {total_size // (1024*1024):3d}MB')
+                    sys.stdout.flush()
+        print(f'\n[+] Download finished: {output_path} ({os.path.getsize(output_path)} bytes)')
+        verify_downloaded_jar(output_path)
+        return
+    except urllib.error.HTTPError as e:
+        err_body = ''
+        try:
+            err_body = e.read().decode('utf-8', errors='ignore')
+        except:
+            pass
+
+        if e.code == 403 and ('pixeldrain' in target_url or 'file_rate_limited_captcha_required' in err_body or 'hotlinking' in err_body):
+            print('\n' + '!' * 65)
+            print('[!] PIXELDRAIN HOTLINKING / RATE-LIMIT BLOCKED:')
+            print('    Pixeldrain has rate-limited this free file for automated downloads.')
+            print('    Hotlinking is blocked on Pixeldrain once bandwidth limit is reached.')
+            print('    ')
+            print('    RECOMMENDED 100% FREE ALTERNATIVES (No CAPTCHA, Instant):')
+            print('    1. Catbox / Litterbox : https://catbox.moe (Max 1GB, Direct link)')
+            print('    2. Google Drive       : Anyone with the link can view')
+            print('    3. Dropbox            : https://www.dropbox.com')
+            print('    4. MediaFire          : https://www.mediafire.com')
+            print('    5. GitHub Repository  : Place files directly in input/ folder')
+            print('!' * 65 + '\n')
+            sys.exit(f'[!] ERROR: Pixeldrain returned HTTP 403 (Rate-limited / Captcha required). Use Catbox.moe, GDrive, or Dropbox instead.')
+
+        # Attempt curl fallback
+        if shutil.which('curl'):
+            print(f'[*] urllib failed ({e}), attempting curl fallback...')
+            res = subprocess.run(['curl', '-sL', '--fail', '-A', 'Mozilla/5.0', '-o', output_path, target_url])
+            if res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 100000:
+                print(f'[+] Downloaded via curl: {output_path} ({os.path.getsize(output_path)} bytes)')
+                verify_downloaded_jar(output_path)
+                return
+
+        sys.exit(f'[!] ERROR: Failed to download from {url} (HTTP {e.code}: {e.reason})')
+    except Exception as e:
+        sys.exit(f'[!] ERROR: Network failure while downloading {url}: {e}')
 
 def verify_downloaded_jar(filepath):
     sz = os.path.getsize(filepath)

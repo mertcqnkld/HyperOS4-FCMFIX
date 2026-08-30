@@ -4,12 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       services_url:
-        description: 'Direct or Google Drive URL for services.jar'
+        description: 'services.jar URL (Catbox, GDrive, Dropbox, Direct Link)'
         required: false
         default: ''
         type: string
       miui_services_url:
-        description: 'Direct or Google Drive URL for miui-services.jar'
+        description: 'miui-services.jar URL (Catbox, GDrive, Dropbox, Direct Link)'
+        required: false
+        default: ''
+        type: string
+      pixeldrain_api_key:
+        description: 'Optional Pixeldrain API Key (if using Pixeldrain links)'
         required: false
         default: ''
         type: string
@@ -74,6 +79,8 @@ jobs:
           python-version: '3.x'
 
       - name: Run Bytecode Patcher & Package Module
+        env:
+          PIXELDRAIN_API_KEY: ${{ inputs.pixeldrain_api_key }}
         run: |
           chmod +x scripts/patch.sh tools/patcher
           python3 scripts/patch.py \
